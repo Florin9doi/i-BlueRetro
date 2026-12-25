@@ -130,6 +130,41 @@ menu "BlueRetro"
 
     endchoice
 
+    menu "i-mode adaptor"
+        depends on BLUERETRO_SYSTEM_PSX_PS2
+
+        config BLUERETRO_IMODE
+            bool "Emulate the PS2 i-mode adaptor (SCPH-10180)"
+            help
+                The adaptor answers on one controller port instead of a controller. Its HTTP requests go to a
+                replacement server through a Bluetooth PAN connection to a PC or a phone (NAP).
+
+        config BLUERETRO_IMODE_PORT
+            int "Controller port kept enabled for the adaptor"
+            depends on BLUERETRO_IMODE
+            range 1 2
+            default 2
+            help
+                The adaptor answers on the port the game addresses (41h), on both ports. On boards which switch off
+                ports without a Bluetooth controller (hotplug), this port stays enabled.
+
+        config BLUERETRO_IMODE_PAN_BDADDR
+            string "Bluetooth address of the PAN access point (optional)"
+            depends on BLUERETRO_IMODE
+            default ""
+            help
+                Normally empty: the PC or phone which pairs with BlueRetro ("i-Mode adapter") becomes the access point.
+                An address here (AA:BB:CC:DD:EE:FF) takes the place of the paired one.
+
+        config BLUERETRO_IMODE_HOST
+            string "Replacement server (host:port)"
+            depends on BLUERETRO_IMODE
+            default ""
+            help
+                Server for all redirected i-mode requests. Empty: the gateway of the PAN connection, port 8080.
+
+    endmenu
+
     menu "Debug"
 
         config BLUERETRO_QEMU

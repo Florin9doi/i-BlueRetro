@@ -28,6 +28,9 @@
 #include "system/led.h"
 #include "bare_metal_app_cpu.h"
 #include "manager.h"
+#ifdef CONFIG_BLUERETRO_IMODE
+#include "imode/imode.h"
+#endif
 
 #define BOOT_BTN_PIN 0
 
@@ -336,6 +339,10 @@ static void wired_port_hdl(void) {
         }
 #endif
     }
+#ifdef CONFIG_BLUERETRO_IMODE
+    /* The port of the i-mode adaptor is always enabled, it has no Bluetooth controller. */
+    port_mask |= BIT(IMODE_PORT_ID);
+#endif
     if (hw_config.hotplug) {
         if (port_state != port_mask) {
             update++;

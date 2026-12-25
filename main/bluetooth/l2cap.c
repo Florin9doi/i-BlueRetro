@@ -8,6 +8,7 @@
 #include "hci.h"
 #include "l2cap.h"
 #include "sdp.h"
+#include "pan.h"
 
 #define BT_HOST_SDP_RX_CHAN   0x0060
 #define BT_HOST_SDP_TX_CHAN   0x0070
@@ -15,6 +16,9 @@
 #define BT_HOST_HID_INTR_CHAN 0x0090
 
 #define BT_L2CAP_DEFAULT_MTU 672
+#define BT_L2CAP_PSM_BNEP 0x000F
+/* BNEP requires at least 1691 bytes */
+#define BT_L2CAP_BNEP_MTU 1691
 
 static uint8_t tx_ident = 0;
 
@@ -82,7 +86,7 @@ static void bt_l2cap_cmd_conn_rsp(uint16_t handle, uint8_t ident, uint16_t dcid,
     bt_l2cap_cmd(handle, BT_L2CAP_CID_BR_SIG, BT_L2CAP_CONN_RSP, ident, sizeof(*conn_rsp));
 }
 
-static void bt_l2cap_cmd_conf_req(uint16_t handle, uint8_t ident, uint16_t dcid) {
+static void bt_l2cap_cmd_conf_req_mtu(uint16_t handle, uint8_t ident, uint16_t dcid, uint16_t mtu) {
     struct bt_l2cap_conf_req *conf_req = (struct bt_l2cap_conf_req *)bt_hci_pkt_tmp.sig_data;
     struct bt_l2cap_conf_opt *conf_opt = (struct bt_l2cap_conf_opt *)conf_req->data;
 
@@ -90,10 +94,14 @@ static void bt_l2cap_cmd_conf_req(uint16_t handle, uint8_t ident, uint16_t dcid)
     conf_req->flags = 0x0000;
     conf_opt->type = BT_L2CAP_CONF_OPT_MTU;
     conf_opt->len = sizeof(uint16_t);
-    *(uint16_t *)conf_opt->data = BT_L2CAP_DEFAULT_MTU;
+    *(uint16_t *)conf_opt->data = mtu;
 
     bt_l2cap_cmd(handle, BT_L2CAP_CID_BR_SIG, BT_L2CAP_CONF_REQ, ident,
         ((sizeof(*conf_req) - sizeof(conf_req->data)) + (sizeof(*conf_opt) - sizeof(conf_opt->data)) + sizeof(uint16_t)));
+}
+
+static void bt_l2cap_cmd_conf_req(uint16_t handle, uint8_t ident, uint16_t dcid) {
+    bt_l2cap_cmd_conf_req_mtu(handle, ident, dcid, BT_L2CAP_DEFAULT_MTU);
 }
 
 static void bt_l2cap_cmd_conf_rsp(uint16_t handle, uint8_t ident, uint16_t scid, uint16_t mtu) {
@@ -168,6 +176,22 @@ void bt_l2cap_cmd_hid_intr_conn_req(void *bt_dev) {
     bt_l2cap_cmd_conn_req(device->acl_handle, get_tx_ident(), BT_L2CAP_PSM_HID_INTR, device->intr_chan.scid);
 }
 
+void bt_l2cap_cmd_bnep_conn_req(void *bt_dev) {
+    struct bt_dev *device = (struct bt_dev *)bt_dev;
+    printf("# %s\n", __FUNCTION__);
+    bt_l2cap_cmd_conn_req(device->acl_handle, get_tx_ident(), BT_L2CAP_PSM_BNEP, device->bnep_chan.scid);
+}
+
+#ifdef CONFIG_BLUERETRO_IMODE
+/* Both directions of the BNEP channel are configured once both flags are set. */
+static void bt_l2cap_bnep_conf_done(struct bt_dev *device, uint32_t flag) {
+    atomic_set_bit(&device->flags, flag);
+    if (atomic_test_bit(&device->flags, BT_DEV_PAN_CONF_TX) && atomic_test_bit(&device->flags, BT_DEV_PAN_CONF_RX)) {
+        bt_pan_l2cap_ready(device);
+    }
+}
+#endif
+
 void bt_l2cap_cmd_sdp_disconn_req(void *bt_dev) {
     struct bt_dev *device = (struct bt_dev *)bt_dev;
     printf("# %s\n", __FUNCTION__);
@@ -196,6 +220,13 @@ void bt_l2cap_sig_hdlr(struct bt_dev *device, struct bt_hci_pkt *bt_hci_acl_pkt)
         {
             struct bt_l2cap_conn_req *conn_req = (struct bt_l2cap_conn_req *)bt_hci_acl_pkt->sig_data;
             printf("# BT_L2CAP_CONN_REQ\n");
+#ifdef CONFIG_BLUERETRO_IMODE
+            if (bt_pan_is_dev(device)) {
+                /* BlueRetro only opens the BNEP channel itself, nothing else is offered to the NAP. */
+                bt_l2cap_cmd_conn_rsp(device->acl_handle, rx_ident, 0, conn_req->scid, BT_L2CAP_BR_ERR_PSM_NOT_SUPP);
+                break;
+            }
+#endif
             switch (conn_req->psm) {
                 case BT_L2CAP_PSM_SDP:
                     device->sdp_rx_chan.dcid = conn_req->scid;
@@ -222,6 +253,19 @@ void bt_l2cap_sig_hdlr(struct bt_dev *device, struct bt_hci_pkt *bt_hci_acl_pkt)
         {
             struct bt_l2cap_conn_rsp *conn_rsp = (struct bt_l2cap_conn_rsp *)bt_hci_acl_pkt->sig_data;
             printf("# BT_L2CAP_CONN_RSP\n");
+#ifdef CONFIG_BLUERETRO_IMODE
+            if (bt_pan_is_dev(device) && conn_rsp->scid == device->bnep_chan.scid) {
+                if (conn_rsp->result == BT_L2CAP_BR_SUCCESS) {
+                    device->bnep_chan.dcid = conn_rsp->dcid;
+                    bt_l2cap_cmd_conf_req_mtu(device->acl_handle, get_tx_ident(), device->bnep_chan.dcid, BT_L2CAP_BNEP_MTU);
+                }
+                else if (conn_rsp->result != 0x0001) { /* not pending */
+                    printf("# PAN: BNEP channel refused: 0x%04X\n", conn_rsp->result);
+                    bt_pan_l2cap_closed(device);
+                }
+                break;
+            }
+#endif
             if (conn_rsp->result == BT_L2CAP_BR_SUCCESS && conn_rsp->status == BT_L2CAP_CS_NO_INFO) {
                 if (conn_rsp->scid == device->sdp_tx_chan.scid) {
                     device->sdp_tx_chan.dcid = conn_rsp->dcid;
@@ -242,6 +286,16 @@ void bt_l2cap_sig_hdlr(struct bt_dev *device, struct bt_hci_pkt *bt_hci_acl_pkt)
         {
             struct bt_l2cap_conf_req *conf_req = (struct bt_l2cap_conf_req *)bt_hci_acl_pkt->sig_data;
             printf("# BT_L2CAP_CONF_REQ\n");
+#ifdef CONFIG_BLUERETRO_IMODE
+            if (bt_pan_is_dev(device) && conf_req->dcid == device->bnep_chan.scid) {
+                if (conf_req->data[0] == BT_L2CAP_CONF_OPT_MTU && conf_req->data[1] == 2) {
+                    device->bnep_chan.mtu = *(uint16_t *)&conf_req->data[2];
+                }
+                bt_l2cap_cmd_conf_rsp(device->acl_handle, rx_ident, device->bnep_chan.dcid, device->bnep_chan.mtu);
+                bt_l2cap_bnep_conf_done(device, BT_DEV_PAN_CONF_RX);
+                break;
+            }
+#endif
             if (conf_req->dcid == device->sdp_tx_chan.scid) {
                 if (conf_req->data[0] == BT_L2CAP_CONF_OPT_MTU && conf_req->data[1] == 2) {
                     device->sdp_tx_chan.mtu = *(uint16_t *)&conf_req->data[2];
@@ -295,6 +349,18 @@ void bt_l2cap_sig_hdlr(struct bt_dev *device, struct bt_hci_pkt *bt_hci_acl_pkt)
         {
             struct bt_l2cap_conf_rsp *conf_rsp = (struct bt_l2cap_conf_rsp *)bt_hci_acl_pkt->sig_data;
             printf("# BT_L2CAP_CONF_RSP\n");
+#ifdef CONFIG_BLUERETRO_IMODE
+            if (bt_pan_is_dev(device) && conf_rsp->scid == device->bnep_chan.scid) {
+                if (conf_rsp->result == BT_L2CAP_CONF_SUCCESS) {
+                    bt_l2cap_bnep_conf_done(device, BT_DEV_PAN_CONF_TX);
+                }
+                else {
+                    printf("# PAN: BNEP configuration refused: 0x%04X\n", conf_rsp->result);
+                    bt_pan_l2cap_closed(device);
+                }
+                break;
+            }
+#endif
             if (conf_rsp->scid == device->sdp_tx_chan.scid) {
                 if (conf_rsp->data[0] == BT_L2CAP_CONF_OPT_MTU && conf_rsp->data[1] == 2) {
                     device->sdp_tx_chan.mtu = *(uint16_t *)&conf_rsp->data[2];
@@ -339,6 +405,13 @@ void bt_l2cap_sig_hdlr(struct bt_dev *device, struct bt_hci_pkt *bt_hci_acl_pkt)
         {
             struct bt_l2cap_disconn_req *disconn_req = (struct bt_l2cap_disconn_req *)bt_hci_acl_pkt->sig_data;
             printf("# BT_L2CAP_DISCONN_REQ\n");
+#ifdef CONFIG_BLUERETRO_IMODE
+            if (bt_pan_is_dev(device) && disconn_req->dcid == device->bnep_chan.scid) {
+                bt_l2cap_cmd_disconn_rsp(device->acl_handle, rx_ident, device->bnep_chan.scid, device->bnep_chan.dcid);
+                bt_pan_l2cap_closed(device);
+                break;
+            }
+#endif
             if (disconn_req->dcid == device->sdp_tx_chan.scid) {
                 bt_l2cap_cmd_disconn_rsp(device->acl_handle, rx_ident, device->sdp_tx_chan.scid, device->sdp_tx_chan.dcid);
             }

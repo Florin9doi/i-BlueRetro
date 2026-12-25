@@ -35,6 +35,9 @@ enum {
     BT_DEV_FB_DELAY,
     BT_DEV_CALIB_SET,
     BT_DEV_PPCP_DONE,
+    BT_DEV_PAN,             /* the PAN connection (bluetooth/pan.c), not a controller */
+    BT_DEV_PAN_CONF_TX,     /* our BNEP channel configuration was accepted */
+    BT_DEV_PAN_CONF_RX,     /* we accepted the configuration of the NAP */
 };
 
 struct bt_name_type {
@@ -74,6 +77,7 @@ struct bt_dev {
             struct l2cap_chan sdp_tx_chan;
             struct l2cap_chan ctrl_chan;
             struct l2cap_chan intr_chan;
+            struct l2cap_chan bnep_chan;
         };
         struct {
             uint8_t rand[BT_SMP_MAX_ENC_KEY_SIZE];

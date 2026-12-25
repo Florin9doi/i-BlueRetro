@@ -89,6 +89,20 @@ set(srcs
     "zephyr/atomic.S"
 )
 
+if(CONFIG_BLUERETRO_IMODE)
+    list(APPEND srcs
+        "bluetooth/pan.c"
+        "imode/imode_dev.c"
+        "imode/imode_esp.c"
+        "imode/imode_http.c"
+        "imode/imode_isr.c"
+        "imode/imode_link.c"
+        "imode/imode_phone.c"
+        "imode/imode_redirect.c"
+        "imode/imode_transport.c"
+    )
+endif()
+
 if(CONFIG_BLUERETRO_WS_CMDS)
     list(APPEND srcs
         "tests/ws_srv.c"

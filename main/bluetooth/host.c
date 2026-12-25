@@ -22,6 +22,7 @@
 #include "att_cfg.h"
 #include "att_hid.h"
 #include "smp.h"
+#include "pan.h"
 #include "tools/util.h"
 #include "debug.h"
 #include "mon.h"
@@ -67,7 +68,8 @@ static struct bt_dev bt_dev[BT_MAX_DEV] = {0};
 static atomic_t bt_flags = 0;
 static uint32_t frag_size = 0;
 static uint32_t frag_offset = 0;
-static uint8_t frag_buf[1024];
+/* Large enough for the L2CAP MTU of BNEP (1691) */
+static uint8_t frag_buf[1800];
 
 static int32_t bt_host_load_bdaddr_from_nvs(void);
 static int32_t bt_host_load_keys_from_file(struct bt_host_link_keys *data);
@@ -295,6 +297,8 @@ static void bt_host_task(void *param) {
             }
         }
 
+        bt_pan_poll();
+
         /* Update turbo mask for parallel system */
         wired_para_turbo_mask_hdlr();
 
@@ -314,6 +318,10 @@ static void bt_host_acl_hdlr(struct bt_hci_pkt *bt_hci_acl_pkt, uint32_t len) {
     bt_host_get_dev_from_handle(pkt->acl_hdr.handle, &device);
 
     if (bt_acl_flags(pkt->acl_hdr.handle) == BT_ACL_CONT) {
+        if (frag_size == 0 || frag_offset + pkt->acl_hdr.len > sizeof(frag_buf)) {
+            frag_size = 0;
+            return;
+        }
         memcpy(frag_buf + frag_offset, (void *)pkt + BT_HCI_H4_HDR_SIZE + BT_HCI_ACL_HDR_SIZE,
             pkt->acl_hdr.len);
         frag_offset += pkt->acl_hdr.len;
@@ -323,10 +331,16 @@ static void bt_host_acl_hdlr(struct bt_hci_pkt *bt_hci_acl_pkt, uint32_t len) {
         }
         pkt = (struct bt_hci_pkt *)frag_buf;
         pkt_len = frag_size;
+        frag_size = 0;
         //printf("# %s process reassembled frame. offset: %ld size %ld\n", __FUNCTION__, frag_offset, frag_size);
     }
     if (bt_acl_flags(pkt->acl_hdr.handle) == BT_ACL_START
         && (pkt_len - (BT_HCI_H4_HDR_SIZE + BT_HCI_ACL_HDR_SIZE + sizeof(struct bt_l2cap_hdr))) < pkt->l2cap_hdr.len) {
+        if (pkt->l2cap_hdr.len + BT_HCI_H4_HDR_SIZE + BT_HCI_ACL_HDR_SIZE + sizeof(struct bt_l2cap_hdr) > sizeof(frag_buf)) {
+            printf("# %s L2CAP frame too large: %d\n", __FUNCTION__, pkt->l2cap_hdr.len);
+            frag_size = 0;
+            return;
+        }
         memcpy(frag_buf, (void *)pkt, pkt_len);
         frag_offset = pkt_len;
         frag_size = pkt->l2cap_hdr.len + BT_HCI_H4_HDR_SIZE + BT_HCI_ACL_HDR_SIZE + sizeof(struct bt_l2cap_hdr);
@@ -341,6 +355,19 @@ static void bt_host_acl_hdlr(struct bt_hci_pkt *bt_hci_acl_pkt, uint32_t len) {
         else {
             printf("# %s dev NULL!\n", __FUNCTION__);
         }
+        return;
+    }
+
+    if (bt_pan_is_dev(device)) {
+        if (pkt->l2cap_hdr.cid == BT_L2CAP_CID_BR_SIG) {
+            bt_l2cap_sig_hdlr(device, pkt);
+        }
+#ifdef CONFIG_BLUERETRO_IMODE
+        else if (pkt->l2cap_hdr.cid == device->bnep_chan.scid) {
+            bt_pan_rx(device, (uint8_t *)pkt + BT_HCI_H4_HDR_SIZE + BT_HCI_ACL_HDR_SIZE + sizeof(struct bt_l2cap_hdr),
+                pkt->l2cap_hdr.len);
+        }
+#endif
         return;
     }
 
@@ -463,6 +490,11 @@ int32_t bt_host_get_dev_from_bdaddr(uint8_t *bdaddr, struct bt_dev **device) {
             return i;
         }
     }
+    struct bt_dev *pan = bt_pan_get_dev();
+    if (pan && memcmp((void *)bdaddr, pan->remote_bdaddr, 6) == 0) {
+        *device = pan;
+        return BT_MAX_DEV;
+    }
     return -1;
 }
 
@@ -472,6 +504,11 @@ int32_t bt_host_get_dev_from_handle(uint16_t handle, struct bt_dev **device) {
             *device = &bt_dev[i];
             return i;
         }
+    }
+    struct bt_dev *pan = bt_pan_get_dev();
+    if (pan && bt_acl_handle(handle) == pan->acl_handle) {
+        *device = pan;
+        return BT_MAX_DEV;
     }
     return -1;
 }
@@ -590,6 +627,10 @@ int32_t bt_host_init(void) {
         printf("# HCI init fail.\n");
         return -1;
     }
+
+#ifdef CONFIG_BLUERETRO_IMODE
+    bt_pan_init();
+#endif
 
     return ret;
 }

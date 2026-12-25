@@ -26,6 +26,10 @@
 #include "wired_bare.h"
 #include "ps_spi.h"
 #include "sdkconfig.h"
+#ifdef CONFIG_BLUERETRO_IMODE
+#include "imode/imode.h"
+#include "imode/imode_dev.h"
+#endif
 
 enum {
     DEV_NONE = 0,
@@ -44,6 +48,7 @@ enum {
 enum {
     PORT_TYPE_CTRL = 0,
     PORT_TYPE_MEM,
+    PORT_TYPE_IMODE,
 };
 
 enum {
@@ -706,6 +711,9 @@ static void packet_end(void *arg) {
     for (uint32_t i = 0; i < PS_PORT_MAX; i++) {
         if (port_int[i]) {
             struct ps_ctrl_port *port = &ps_ctrl_ports[i];
+#ifdef CONFIG_BLUERETRO_IMODE
+            const uint32_t rx_len = port->idx;
+#endif
             set_output_state(port->id, 0);
             port->idx = 0;
             port->mt_idx = 0;
@@ -731,6 +739,14 @@ static void packet_end(void *arg) {
                     }
                 }
             }
+#ifdef CONFIG_BLUERETRO_IMODE
+            else if (port->active_port_type == PORT_TYPE_IMODE) {
+                /* The ISR of the last byte may come after DTR went up, then that byte (status, always 0) is missing. */
+                if (port->valid && rx_len + 1 >= port->tx_buf_len) {
+                    imode_isr_queue_cmd(port->rx_buf[port->active_rx_buf], port->tx_buf_len);
+                }
+            }
+#endif
             else if (port->active_port_type == PORT_TYPE_MEM) {
                 switch (port->mc_cmd) {
                     case MC_CMD_GID:
@@ -794,6 +810,17 @@ static void spi_isr(void* arg) {
     if (!get_dtr_state(port->id)) {
         if (port->idx == 0) {
             port->tx_buf_len = 3 + 6;
+#ifdef CONFIG_BLUERETRO_IMODE
+            /* The adaptor answers on the port where the game addresses it (the game chooses the port). A controller
+             * never answers 41h, so the port keeps working for a controller (01h). */
+            if (port->rx_buf[port->active_rx_buf][0] == IMODE_ADDRESS) {
+                port->active_port_type = PORT_TYPE_IMODE;
+                set_output_state(port->id, 1);
+                port->valid = 1;
+                port->tx_buf[1] = 0x5A;
+            }
+            else
+#endif
             if (port->rx_buf[port->active_rx_buf][0] == 0x01) {
                 port->active_port_type = PORT_TYPE_CTRL;
                 set_output_state(port->id, 1);
@@ -870,6 +897,23 @@ static void spi_isr(void* arg) {
                 }
             }
         }
+#ifdef CONFIG_BLUERETRO_IMODE
+        else if (port->active_port_type == PORT_TYPE_IMODE) {
+            const uint8_t cmd = port->rx_buf[port->active_rx_buf][1];
+            if (port->idx == 1) {
+                port->tx_buf_len = imode_isr_cmd_len(cmd);
+                if (port->tx_buf_len == 0) {
+                    port->valid = 0;
+                    port->spi_hw->slave.trans_inten = 0;
+                    goto early_end;
+                }
+                imode_isr_build_reply(cmd, port->tx_buf);
+            }
+            else {
+                imode_isr_byte(cmd, port->idx, port->rx_buf[port->active_rx_buf], port->tx_buf);
+            }
+        }
+#endif
         else if (port->active_port_type == PORT_TYPE_MEM) {
             if (ps_mc_hdlr(port)) {
                 port->valid = 0;

@@ -14,6 +14,7 @@
 #include "att.h"
 #include "att_hid.h"
 #include "smp.h"
+#include "pan.h"
 #include "tools/util.h"
 #include "system/led.h"
 #include "adapter/config.h"
@@ -59,6 +60,16 @@ static const struct bt_hci_cp_set_event_filter conn_evt_filter = {
     .conn_class.auto_accept_flag =  BT_BREDR_AUTO_OFF,
 };
 
+#ifdef CONFIG_BLUERETRO_IMODE
+/* Any device may connect, to pair as the NAP of the PAN (bt_pan_conn_request takes all but peripherals). PCs
+ * don't always send the computer class, a VM sent major class 0. Filters of one type add up. */
+static const struct bt_hci_cp_set_event_filter conn_all_filter = {
+    .filter_type = BT_BREDR_FILTER_TYPE_CONN,
+    .condition_type = 0x00, /* all devices */
+    .auto_accept_flag = BT_BREDR_AUTO_OFF,
+};
+#endif
+
 static uint32_t bt_hci_pkt_retry = 0;
 static uint32_t bt_nb_inquiry = 0;
 static uint8_t local_bdaddr[6];
@@ -85,7 +96,7 @@ static void bt_hci_cmd_remote_name_request(void *bdaddr);
 static void bt_hci_cmd_read_remote_features(void *handle);
 static void bt_hci_cmd_read_remote_ext_features(void *handle);
 //static void bt_hci_cmd_read_remote_version_info(uint16_t handle);
-static void bt_hci_cmd_io_capability_reply(void *bdaddr);
+static void bt_hci_cmd_io_capability_reply(void *bdaddr, uint8_t authentication);
 static void bt_hci_cmd_user_confirm_reply(void *bdaddr);
 static void bt_hci_cmd_sniff_mode(void *handle, uint16_t interval);
 static void bt_hci_cmd_exit_sniff_mode(void *handle);
@@ -134,6 +145,9 @@ static void bt_hci_cmd_write_ssp_dbg_mode(void *cp);
 #endif
 static void bt_hci_cmd_le_read_buffer_size(void *cp);
 static void bt_hci_cmd_le_set_adv_param(void *cp);
+#ifdef CONFIG_BLUERETRO_IMODE
+static void bt_hci_cmd_le_set_random_addr(void *cp);
+#endif
 static void bt_hci_cmd_le_set_adv_data(void *cp);
 static void bt_hci_cmd_le_set_scan_rsp_data(void *cp);
 static void bt_hci_cmd_le_set_adv_enable(void *cp);
@@ -186,6 +200,9 @@ static const struct bt_hci_cmd_cp bt_hci_config[] = {
     {bt_hci_cmd_write_local_name, NULL},
     {bt_hci_cmd_set_event_filter, (void *)&inquiry_evt_filter},
     {bt_hci_cmd_set_event_filter, (void *)&conn_evt_filter},
+#ifdef CONFIG_BLUERETRO_IMODE
+    {bt_hci_cmd_set_event_filter, (void *)&conn_all_filter},
+#endif
     {bt_hci_cmd_write_auth_enable, NULL},
     {bt_hci_cmd_set_event_mask, NULL},
     {bt_hci_cmd_write_page_scan_activity, NULL},
@@ -199,6 +216,9 @@ static const struct bt_hci_cmd_cp bt_hci_config[] = {
     {bt_hci_cmd_write_ssp_dbg_mode, NULL},
 #endif
     {bt_hci_cmd_le_read_buffer_size, NULL},
+#ifdef CONFIG_BLUERETRO_IMODE
+    {bt_hci_cmd_le_set_random_addr, NULL},
+#endif
     {bt_hci_cmd_le_set_adv_param, NULL},
     {bt_hci_cmd_le_set_adv_data, NULL},
     {bt_hci_cmd_le_set_scan_rsp_data, NULL},
@@ -401,14 +421,14 @@ static void bt_hci_cmd_read_remote_version_info(uint16_t handle) {
 }
 #endif
 
-static void bt_hci_cmd_io_capability_reply(void *bdaddr) {
+static void bt_hci_cmd_io_capability_reply(void *bdaddr, uint8_t authentication) {
     struct bt_hci_cp_io_capability_reply *io_capability_reply = (struct bt_hci_cp_io_capability_reply *)&bt_hci_pkt_tmp.cp;
     printf("# %s\n", __FUNCTION__);
 
     memcpy((void *)&io_capability_reply->bdaddr, bdaddr, sizeof(io_capability_reply->bdaddr));
     io_capability_reply->capability = 0x03;
     io_capability_reply->oob_data = 0x00;
-    io_capability_reply->authentication = 0x00;
+    io_capability_reply->authentication = authentication;
 
     bt_hci_cmd(BT_HCI_OP_IO_CAPABILITY_REPLY, sizeof(*io_capability_reply));
 }
@@ -549,7 +569,12 @@ static void bt_hci_cmd_write_local_name(void *cp) {
     printf("# %s\n", __FUNCTION__);
 
     memset((void *)write_local_name, 0, sizeof(*write_local_name));
+#ifdef CONFIG_BLUERETRO_IMODE
+    /* Name the PC shows when it pairs for the PAN */
+    snprintf((char *)write_local_name->local_name, sizeof(write_local_name->local_name), BT_PAN_DEVICE_NAME);
+#else
     snprintf((char *)write_local_name->local_name, sizeof(write_local_name->local_name), "Nintendo");
+#endif
 
     bt_hci_cmd(BT_HCI_OP_WRITE_LOCAL_NAME, sizeof(*write_local_name));
 }
@@ -582,7 +607,12 @@ static void bt_hci_cmd_write_scan_enable(void *cp) {
     struct bt_hci_cp_write_scan_enable *write_scan_enable = (struct bt_hci_cp_write_scan_enable *)&bt_hci_pkt_tmp.cp;
     printf("# %s\n", __FUNCTION__);
 
+#ifdef CONFIG_BLUERETRO_IMODE
+    /* Discoverable, so that a PC can pair with it for the PAN */
+    write_scan_enable->scan_enable = BT_BREDR_SCAN_INQUIRY | BT_BREDR_SCAN_PAGE;
+#else
     write_scan_enable->scan_enable = BT_BREDR_SCAN_PAGE;
+#endif
 
     bt_hci_cmd(BT_HCI_OP_WRITE_SCAN_ENABLE, sizeof(*write_scan_enable));
 }
@@ -800,6 +830,22 @@ static void bt_hci_cmd_le_read_buffer_size(void *cp) {
     bt_hci_cmd(BT_HCI_OP_LE_READ_BUFFER_SIZE, 0);
 }
 
+#ifdef CONFIG_BLUERETRO_IMODE
+/* Advertising from a random static address, so that a PC lists the BLE config interface and the classic
+ * Bluetooth device ("i-Mode adapter", which it pairs with for the PAN) as two devices. With one address, BlueZ
+ * merges them, shows the BLE name and pairs over BLE. */
+static void bt_hci_cmd_le_set_random_addr(void *cp) {
+    struct bt_hci_cp_le_set_random_address *le_set_random_address = (struct bt_hci_cp_le_set_random_address *)&bt_hci_pkt_tmp.cp;
+    printf("# %s\n", __FUNCTION__);
+
+    memcpy((void *)&le_set_random_address->bdaddr, local_bdaddr, sizeof(le_set_random_address->bdaddr));
+    le_set_random_address->bdaddr.val[0] ^= 0x01;
+    le_set_random_address->bdaddr.val[5] |= 0xC0; /* static */
+
+    bt_hci_cmd(BT_HCI_OP_LE_SET_RANDOM_ADDRESS, sizeof(*le_set_random_address));
+}
+#endif
+
 static void bt_hci_cmd_le_set_adv_param(void *cp) {
     struct bt_hci_cp_le_set_adv_param *le_set_adv_param = (struct bt_hci_cp_le_set_adv_param *)&bt_hci_pkt_tmp.cp;
     printf("# %s\n", __FUNCTION__);
@@ -807,7 +853,11 @@ static void bt_hci_cmd_le_set_adv_param(void *cp) {
     le_set_adv_param->min_interval = 0x00A0;
     le_set_adv_param->max_interval = 0x00A0;
     le_set_adv_param->type = 0x00;
+#ifdef CONFIG_BLUERETRO_IMODE
+    le_set_adv_param->own_addr_type = 0x01;
+#else
     le_set_adv_param->own_addr_type = 0x00;
+#endif
     memset((void *)&le_set_adv_param->direct_addr, 0, sizeof(le_set_adv_param->direct_addr));
     le_set_adv_param->channel_map = 0x07;
     le_set_adv_param->filter_policy = 0x00;
@@ -1293,6 +1343,32 @@ void bt_hci_inquiry_override(uint32_t state) {
     inquiry_override = state;
 }
 
+void bt_hci_connect(uint8_t *bdaddr) {
+    bt_hci_cmd_connect(bdaddr);
+}
+
+void bt_hci_accept_conn_slave(const uint8_t *bdaddr) {
+    struct bt_hci_cp_accept_conn_req *accept_conn_req = (struct bt_hci_cp_accept_conn_req *)&bt_hci_pkt_tmp.cp;
+    printf("# %s\n", __FUNCTION__);
+
+    memcpy((void *)&accept_conn_req->bdaddr, bdaddr, sizeof(accept_conn_req->bdaddr));
+    accept_conn_req->role = 0x01; /* Remain slave */
+
+    bt_hci_cmd(BT_HCI_OP_ACCEPT_CONN_REQ, sizeof(*accept_conn_req));
+}
+
+void bt_hci_auth_requested(struct bt_dev *device) {
+    bt_hci_cmd_auth_requested(&device->acl_handle);
+}
+
+void bt_hci_set_encrypt(struct bt_dev *device) {
+    bt_hci_cmd_set_conn_encrypt(&device->acl_handle);
+}
+
+void bt_hci_get_local_bdaddr(uint8_t *bdaddr) {
+    memcpy(bdaddr, local_bdaddr, sizeof(local_bdaddr));
+}
+
 void bt_hci_disconnect(struct bt_dev *device) {
     if (atomic_test_bit(&device->flags, BT_DEV_DEVICE_FOUND)) {
         bt_hci_cmd_disconnect(&device->acl_handle, BT_HCI_ERR_REMOTE_POWER_OFF);
@@ -1405,6 +1481,12 @@ void bt_hci_evt_hdlr(struct bt_hci_pkt *bt_hci_evt_pkt) {
             struct bt_hci_evt_conn_complete *conn_complete = (struct bt_hci_evt_conn_complete *)bt_hci_evt_pkt->evt_data;
             printf("# BT_HCI_EVT_CONN_COMPLETE\n");
             bt_host_get_dev_from_bdaddr(conn_complete->bdaddr.val, &device);
+#ifdef CONFIG_BLUERETRO_IMODE
+            if (device && bt_pan_is_dev(device)) {
+                bt_pan_conn_complete(device, conn_complete->status, conn_complete->handle);
+                break;
+            }
+#endif
             if (device) {
                 if (conn_complete->status) {
                     device->pkt_retry++;
@@ -1438,6 +1520,11 @@ void bt_hci_evt_hdlr(struct bt_hci_pkt *bt_hci_evt_pkt) {
         {
             struct bt_hci_evt_conn_request *conn_request = (struct bt_hci_evt_conn_request *)bt_hci_evt_pkt->evt_data;
             printf("# BT_HCI_EVT_CONN_REQUEST\n");
+#ifdef CONFIG_BLUERETRO_IMODE
+            if (bt_pan_conn_request(conn_request->bdaddr.val, conn_request->dev_class)) {
+                break;
+            }
+#endif
             bt_host_get_dev_from_bdaddr(conn_request->bdaddr.val, &device);
             if (device == NULL) {
                 (void)bt_host_get_new_dev(&device);
@@ -1464,6 +1551,12 @@ void bt_hci_evt_hdlr(struct bt_hci_pkt *bt_hci_evt_pkt) {
             struct bt_hci_evt_disconn_complete *disconn_complete = (struct bt_hci_evt_disconn_complete *)bt_hci_evt_pkt->evt_data;
             printf("# BT_HCI_EVT_DISCONN_COMPLETE\n");
             bt_host_get_dev_from_handle(disconn_complete->handle, &device);
+#ifdef CONFIG_BLUERETRO_IMODE
+            if (device && bt_pan_is_dev(device)) {
+                bt_pan_disconnected(device);
+                break;
+            }
+#endif
             if (device) {
                 printf("# DISCONN from dev: %ld\n", device->ids.id);
                 bt_host_reset_dev(device);
@@ -1496,6 +1589,12 @@ void bt_hci_evt_hdlr(struct bt_hci_pkt *bt_hci_evt_pkt) {
             struct bt_hci_evt_auth_complete *auth_complete = (struct bt_hci_evt_auth_complete *)bt_hci_evt_pkt->evt_data;
             printf("# BT_HCI_EVT_AUTH_COMPLETE\n");
             bt_host_get_dev_from_handle(auth_complete->handle, &device);
+#ifdef CONFIG_BLUERETRO_IMODE
+            if (device && bt_pan_is_dev(device)) {
+                bt_pan_auth_complete(device, auth_complete->status);
+                break;
+            }
+#endif
             if (device) {
                 if (auth_complete->status) {
                     printf("# dev: %ld error: 0x%02X\n", device->ids.id, auth_complete->status);
@@ -1567,6 +1666,12 @@ void bt_hci_evt_hdlr(struct bt_hci_pkt *bt_hci_evt_pkt) {
             struct bt_hci_evt_encrypt_change *encrypt_change = (struct bt_hci_evt_encrypt_change *)bt_hci_evt_pkt->evt_data;
             printf("# BT_HCI_EVT_ENCRYPT_CHANGE\n");
             bt_host_get_dev_from_handle(encrypt_change->handle, &device);
+#ifdef CONFIG_BLUERETRO_IMODE
+            if (device && bt_pan_is_dev(device)) {
+                bt_pan_encrypt_change(device, encrypt_change->status);
+                break;
+            }
+#endif
             if (device) {
                 if (encrypt_change->status) {
                     printf("# dev: %ld error: 0x%02X\n", device->ids.id, encrypt_change->status);
@@ -1670,6 +1775,7 @@ void bt_hci_evt_hdlr(struct bt_hci_pkt *bt_hci_evt_pkt) {
                     case BT_HCI_OP_WRITE_DEFAULT_LINK_POLICY:
                     case BT_HCI_OP_LE_SET_SCAN_PARAM:
                     case BT_HCI_OP_LE_SET_SCAN_ENABLE:
+                    case BT_HCI_OP_LE_SET_RANDOM_ADDRESS:
                     case BT_HCI_OP_LE_SET_ADV_PARAM:
                     case BT_HCI_OP_LE_SET_ADV_DATA:
                     case BT_HCI_OP_LE_SET_SCAN_RSP_DATA:
@@ -1763,6 +1869,7 @@ void bt_hci_evt_hdlr(struct bt_hci_pkt *bt_hci_evt_pkt) {
                     case BT_HCI_OP_WRITE_DEFAULT_LINK_POLICY:
                     case BT_HCI_OP_LE_SET_SCAN_PARAM:
                     case BT_HCI_OP_LE_SET_SCAN_ENABLE:
+                    case BT_HCI_OP_LE_SET_RANDOM_ADDRESS:
                     case BT_HCI_OP_LE_SET_ADV_PARAM:
                     case BT_HCI_OP_LE_SET_ADV_DATA:
                     case BT_HCI_OP_LE_SET_SCAN_RSP_DATA:
@@ -1855,7 +1962,8 @@ void bt_hci_evt_hdlr(struct bt_hci_pkt *bt_hci_evt_pkt) {
             printf("# BT_HCI_EVT_LINK_KEY_REQ\n");
             bt_host_get_dev_from_bdaddr(link_key_req->bdaddr.val, &device);
             memcpy((void *)&link_key_reply.bdaddr, (void *)&link_key_req->bdaddr, sizeof(link_key_reply.bdaddr));
-            if (atomic_test_bit(&device->flags, BT_DEV_PAGE) && bt_host_load_link_key(&link_key_reply) == 0) {
+            if (device && (atomic_test_bit(&device->flags, BT_DEV_PAGE) || bt_pan_is_dev(device))
+                    && bt_host_load_link_key(&link_key_reply) == 0) {
                 bt_hci_cmd_link_key_reply((void *)&link_key_reply);
             }
             else {
@@ -1869,6 +1977,11 @@ void bt_hci_evt_hdlr(struct bt_hci_pkt *bt_hci_evt_pkt) {
             printf("# BT_HCI_EVT_LINK_KEY_NOTIFY\n");
             bt_host_get_dev_from_bdaddr(link_key_notify->bdaddr.val, &device);
             bt_host_store_link_key(link_key_notify);
+#ifdef CONFIG_BLUERETRO_IMODE
+            if (device && bt_pan_is_dev(device)) {
+                bt_pan_link_key(device);
+            }
+#endif
             break;
         }
         case BT_HCI_EVT_REMOTE_EXT_FEATURES:
@@ -1892,7 +2005,8 @@ void bt_hci_evt_hdlr(struct bt_hci_pkt *bt_hci_evt_pkt) {
             printf("# BT_HCI_EVT_IO_CAPA_REQ\n");
             bt_host_get_dev_from_bdaddr(io_capa_req->bdaddr.val, &device);
             if (device) {
-                bt_hci_cmd_io_capability_reply((void *)device->remote_bdaddr);
+                /* No MITM protection. General bonding for the PAN, so that the NAP keeps the key. */
+                bt_hci_cmd_io_capability_reply((void *)device->remote_bdaddr, bt_pan_is_dev(device) ? 0x04 : 0x00);
             }
             break;
         }

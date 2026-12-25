@@ -27,6 +27,7 @@
 #include "system/manager.h"
 #include "tests/ws_srv.h"
 #include "tests/coverage.h"
+#include "imode/imode.h"
 #include "sdkconfig.h"
 
 static uint32_t chip_package = EFUSE_RD_CHIP_VER_PKG_ESP32D0WDQ6;
@@ -112,6 +113,10 @@ static void wl_init_task(void *arg) {
 
     config_init(DEFAULT_CFG);
     mc_init_mem();
+
+#ifdef CONFIG_BLUERETRO_IMODE
+    imode_init();
+#endif
 
 #ifndef CONFIG_BLUERETRO_BT_DISABLE
     if (bt_host_init()) {
