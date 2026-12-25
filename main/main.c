@@ -112,7 +112,10 @@ static void wl_init_task(void *arg) {
     ESP_ERROR_CHECK(ret);
 
     config_init(DEFAULT_CFG);
+#ifndef CONFIG_BLUERETRO_IMODE
+    /* The i-mode build needs the heap (128 KB) for the network, PS2 games use their own memory card. */
     mc_init_mem();
+#endif
 
 #ifdef CONFIG_BLUERETRO_IMODE
     imode_init();
@@ -131,7 +134,9 @@ static void wl_init_task(void *arg) {
     }
 
 #ifndef CONFIG_BLUERETRO_QEMU
+#ifndef CONFIG_BLUERETRO_IMODE
     mc_init();
+#endif
 
     sys_mgr_init(chip_package);
 #endif

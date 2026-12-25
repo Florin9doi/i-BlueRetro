@@ -171,6 +171,10 @@ void mc_storage_update(void) {
 
 /* Assume r/w size will never cross blocks boundary */
 void IRAM_ATTR mc_read(uint32_t addr, uint8_t *data, uint32_t size) {
+    if (mc_buffer[addr >> 12] == NULL) { /* not allocated (i-mode build) */
+        memset(data, 0xFF, size);
+        return;
+    }
     memcpy(data, mc_buffer[addr >> 12] + (addr & 0xFFF), size);
 }
 
@@ -178,6 +182,9 @@ void IRAM_ATTR mc_write(uint32_t addr, uint8_t *data, uint32_t size) {
     struct raw_fb fb_data = {0};
     uint32_t block = addr >> 12;
 
+    if (mc_buffer[block] == NULL) { /* not allocated (i-mode build) */
+        return;
+    }
     memcpy(mc_buffer[block] + (addr & 0xFFF), data, size);
 
     if (config.global_cfg.banksel < CONFIG_BANKSEL_MAX) {
