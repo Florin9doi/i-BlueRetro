@@ -1,62 +1,93 @@
-**This repository has been archived and is no longer under active development or maintenance.**
+# i-BlueRetro
+
+A fork of [BlueRetro](https://github.com/darthcloud/BlueRetro) that emulates the **PlayStation 2 i-mode adaptor
+(SCPH-10180)**, so the Japanese PS2 games that went online through an NTT DoCoMo i-mode phone can connect again.
+
+The original i-mode servers are long gone. The ESP32 plugs into a PS2 controller port and acts as the adaptor and the
+phone behind it. The game's HTTP requests go over a Bluetooth PAN connection to a PC or phone, which runs a
+replacement server for that game. A Bluetooth controller on the same port still works as usual.
 
 ```
-After 6 years working on BlueRetro, the time has come for me to move on
-and focus on my family and my real job.
-
-The code remains available as-is for reference, learning, and community use,
-but no new features, bug fixes, or pull requests will be accepted.
-
-Thank you to everyone who contributed, tested, reported issues,
-or supported the project over the years.
-Your involvement made BlueRetro what it is today.
-
-If you are looking to build upon this work, please feel free to
-fork the repository in accordance with the license.
-
-Thank you,
-Jacques Gagnon
+PS2 ──controller port── ESP32 (i-BlueRetro) ──Bluetooth PAN── PC / phone ── replacement server (:8080)
 ```
 
-# BlueRetro
+## Supported games
 
-<p align="center"><img src="/static/PNGs/BRE_Logo_Color_Outline.png" width="600"/></p>
-<br>
-<p align="justify">BlueRetro is a multiplayer Bluetooth controllers adapter for various retro game consoles & computers. Lost or broken controllers? Reproduction too expensive? Need those rare and obscure accessories? Just use the Bluetooth devices you already got! The project is open source hardware & software under the CERN-OHL-P-2.0 & Apache-2.0 licenses respectively. It's built for the popular ESP32 chip. Wii, Switch, PS3, PS4, PS5, Xbox One, Xbox Series X|S & generic HID Bluetooth (BR/EDR & LE) devices are supported. Parallel 1P (Computers, NeoGeo, Supergun, JAMMA, Handheld, etc), Parallel 2P (Atari 2600/7800, Master System, Computers, etc), NES, PCE / TG16, Mega Drive / Genesis, SNES, CD-i, 3DO, Jaguar, Saturn, PSX, PC-FX, JVS (Arcade), Virtual Boy, N64, Dreamcast, PS2, GameCube & Wii extension are supported with simultaneous 4+ players using a single adapter.</p>
+This repository includes a replacement server for each of these games, in [tools/imode/](tools/imode/). They use the
+Python standard library only.
 
-## READ THIS FIRST
-* [Project documentation](https://github.com/darthcloud/BlueRetro/wiki)
+| Game | Serial | Server |
+| --- | --- | --- |
+| Check-i-TV | SCPS-11011 | [checkitv.py](tools/imode/checkitv.py) |
+| America Oudan Ultra Quiz | SLPS-25106 | [ultraquiz.py](tools/imode/ultraquiz.py) |
+| Shutokou Battle 0 | SLPS-25028 | [shutokou0.py](tools/imode/shutokou0.py) |
+| Uchuujin tte Naani? | SLPM-62070 | [uchujin.py](tools/imode/uchujin.py) |
+| Gallop Racer 5 | SLPS-25036 | [gallop5.py](tools/imode/gallop5.py) |
+| Tamamayu Monogatari 2 | SLPS-25054 | [tamamayu2.py](tools/imode/tamamayu2.py) |
+| Neppachi Gold: CR Monster Mansion | SLPS-20212 | [neppachi.py](tools/imode/neppachi.py) |
+| Abarenbou Princess | SLPM-65054 | [abarenbou.py](tools/imode/abarenbou.py) |
+| Jitsumei Jikkyou Keiba: Dream Classic 2001 Spring / 2001 Autumn / 2002 | SLPS-25021 / 25068 / 25125 | [dreamclassic.py](tools/imode/dreamclassic.py) |
 
-## Need help?
-* [Open a GitHub discussion](https://github.com/darthcloud/BlueRetro/discussions)
+The protocol of each game was worked out from its code and data, because there is no documentation. Each script's
+header explains how to use it and its options.
 
-## Makers sponsoring BlueRetro
-Buying BlueRetro adapters from these makers helps support the continued development of the BlueRetro firmware!\
-Thanks to all sponsors!
+## Quick start (Linux PC)
 
-* [Laser Bear Industries](https://www.laserbear.net)
-* [Humble Bazooka](https://www.humblebazooka.com)
-* [RetroOnyx](https://www.retroonyx.com/)
-* [RetroTime](https://8bitmods.com/retrotime)
+1. Build and flash the i-mode firmware (see [Build](#build)).
+2. Set up the PC as the Bluetooth access point. This creates the bridge `pan0` (10.42.42.1/24) with DHCP:
 
-## Community Contribution
-* BlueRetro PS1/2 Receiver by [mi213](https://twitter.com/mi213ger): 3D printed case & PCB for building DIY PS1/2 dongle.\
-  https://github.com/Micha213/BlueRetro-PS1-2-Receiver
-* N64 BlueRetro Mount by [reventlow64](https://twitter.com/reventlow): 3d printed mount for ESP32-DevkitC for N64.\
-  https://www.prusaprinters.org/prints/90275-nintendo-64-blueretro-bluetooth-receiver-mount
-* BlueRetro Adapter Case by [Sigismond0](https://twitter.com/Sigismond0): 3d printed case for ESP32-DevkitC.\
-  https://www.prusaprinters.org/prints/116729-blueretro-bluetooth-controller-adapter-case
-* BlueRetro AIO by [pmgducati](https://github.com/pmgducati): BlueRetro Through-hole base and cable PCBs.\
-  https://github.com/pmgducati/Blue-Retro-AIO-Units
-* BlueRetro HW2 internal guides by [Nostalgic Indulgences](https://twitter.com/nosIndulgences): Internal install guides\
-  https://github.com/nostalgic-indulgences/BlueRetro_Internal_Installation
-* BlueRetro latency test by [GamingNJncos](https://twitter.com/GamingNJncos): Documentation on how to run BlueRetro latency test\
-  https://github.com/GamingNJncos/BLE-3D-Saturn-Public/tree/main/BlueRetro_Latency_Testing
-* BR4N64 by [TharathielCB](https://github.com/TharathielCB): Internal BlueRetro Flex-PCB for Nintendo 64\
-  https://github.com/TharathielCB/BR4N64
-* BlueMemCard by [ChrispyNugget](https://github.com/ChrispyNugget): Replacement PCB for PSX memory card that incorporates PicoMemcard and BlueRetro support\
-  https://github.com/ChrispyNugget/BlueMemCard
-* BlueRetro HW2 QSB for GameCube by [Arthrimus](https://github.com/Arthrimus): Internal Blueretro PCB with CurrentTrigger for GameCube\
-  https://github.com/Arthrimus/BlueRetro-HW2-GameCube
+       sudo tools/pan_nap.py --pair     # the first time, to pair with "i-Mode adapter"
+       sudo tools/pan_nap.py            # after that
 
-<br><p align="center"><img src="https://cdn.hackaday.io/images/4560691598833898038.png" height="200"/></p>
+   The adapter remembers the PC it paired with and connects to it each time it starts.
+3. Start the server for your game, for example:
+
+       python3 tools/imode/shutokou0.py serve
+
+   It listens on 0.0.0.0:8080. The adapter sends its requests to the PAN gateway on port 8080.
+4. Start the game and choose its i-mode option.
+
+A phone with Bluetooth tethering also works as the access point. In that case, set `CONFIG_BLUERETRO_IMODE_HOST` to
+the server's `host:port`.
+
+## Build
+
+Builds with ESP-IDF, the same way as upstream BlueRetro, for hw1 or hw2 boards:
+
+    cp configs/hw1/playstation_imode sdkconfig     # or configs/hw2/playstation_imode
+    BR_HW=_hw1 BR_SYS=_playstation_imode idf.py build
+
+The i-mode settings are in menuconfig under "i-mode adaptor":
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `CONFIG_BLUERETRO_IMODE_PORT` | 2 | Controller port kept enabled for the adaptor |
+| `CONFIG_BLUERETRO_IMODE_PAN_BDADDR` | empty | Use this access point instead of the paired one |
+| `CONFIG_BLUERETRO_IMODE_HOST` | empty | Replacement server; empty means the PAN gateway on port 8080 |
+
+Each game's server URLs are mapped to the replacement server in
+[main/imode/imode_redirect.c](main/imode/imode_redirect.c).
+
+The PS1 memory card emulation is turned off in this build. Its 128 KB buffer left too little heap for the HTTP task.
+PS2 games use their own memory card.
+
+## Status
+
+- Tested on hw1 with a PS2: pairing from BlueZ 5.85, PAN, DHCP, and Check-i-TV.
+- The protocol layers were also tested on a PC against a real game (Neppachi Gold).
+
+For how the emulation works (port protocol, LAPB link, TLP transport, HTTP) and more details on its status, see
+[main/imode/README.md](main/imode/README.md).
+
+## Upstream BlueRetro
+
+This fork is based on [BlueRetro](https://github.com/darthcloud/BlueRetro) by Jacques Gagnon, a multiplayer Bluetooth
+controller adapter for many retro consoles. Upstream is archived and no longer maintained. The non-i-mode features
+remain in this fork as they were upstream. For those features, see the
+[upstream wiki](https://github.com/darthcloud/BlueRetro/wiki).
+
+## License
+
+The upstream BlueRetro code keeps its licenses: Apache-2.0 for the software and CERN-OHL-P-2.0 for the hardware. The
+code this fork adds is GPL-3.0-or-later, as its SPDX headers state. That covers [main/imode/](main/imode/), [main/bluetooth/pan.c](main/bluetooth/pan.c),
+[tools/imode/](tools/imode/) and [tools/pan_nap.py](tools/pan_nap.py).
